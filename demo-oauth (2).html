@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SSO Lite - OAuth2 Demo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: linear-gradient(135deg, #0f0c23 0%, #1a1740 50%, #0f0c23 100%);
+      color: #e8ecff;
+    }
+    .card {
+      width: 380px;
+      padding: 34px;
+      background: rgba(20, 24, 45, 0.85);
+      border: 1px solid rgba(120, 140, 255, 0.15);
+      border-radius: 14px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+      text-align: center;
+    }
+
+    h1 { font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+    .subtitle { font-size: 13px; color: #a9b3d6; margin-bottom: 24px; }
+
+    .btn {
+      width: 100%;
+      padding: 12px;
+      background: linear-gradient(90deg, #4c7dff, #7a5cff);
+      border: none;
+      border-radius: 8px;
+      color: white;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn:hover { filter: brightness(1.1); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-secondary {
+      background: transparent;
+      border: 1px solid rgba(160, 180, 255, 0.2);
+      color: #a9b3d6;
+    }
+    .btn-secondary:hover { border-color: #7aa2ff; color: #7aa2ff; filter: none; }
+
+    .spinner {
+      display: inline-block;
+      width: 18px;
+      height: 18px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    .big-spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid rgba(160, 180, 255, 0.2);
+      border-top-color: #7aa2ff;
+      margin: 0 auto 16px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .result-box {
+      background: rgba(10, 12, 25, 0.5);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 20px;
+      text-align: left;
+    }
+    .result-box .email-display {
+      font-size: 16px;
+      color: #2ed573;
+      font-weight: 600;
+      text-align: center;
+      padding: 12px;
+      background: rgba(46, 213, 115, 0.1);
+      border: 1px solid rgba(46, 213, 115, 0.2);
+      border-radius: 8px;
+      margin-bottom: 12px;
+      word-break: break-all;
+    }
+    .result-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      font-size: 13px;
+    }
+    .result-row .label { color: #a9b3d6; }
+    .result-row .value { color: #e8ecff; font-weight: 500; }
+    .result-row + .result-row { border-top: 1px solid rgba(160, 180, 255, 0.1); }
+
+    .demo-hint {
+      font-size: 12px;
+      color: #6e6e8a;
+      margin-top: 16px;
+      line-height: 1.5;
+    }
+    .demo-hint code {
+      background: rgba(122, 162, 255, 0.1);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #7aa2ff;
+      font-family: 'Courier New', monospace;
+      font-size: 11px;
+    }
+
+    .error-msg {
+      background: rgba(255, 71, 87, 0.1);
+      border: 1px solid rgba(255, 71, 87, 0.2);
+      color: #ff6b81;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 16px;
+    }
+
+    .avatar {
+      width: 68px; height: 68px;
+      border-radius: 50%;
+      background: linear-gradient(90deg, #4c7dff, #7a5cff);
+      display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 16px;
+      font-size: 26px;
+      font-weight: 700;
+      color: white;
+    }
+
+
+  </style>
+</head>
+<body>
+  <div class="card" id="app">
+    <!-- Step 1: Sign In -->
+    <div v-if="step === 'signin'">
+      <div class="avatar" style="font-size:28px;">🔐</div>
+      <h1>Sign in with SSO Lite</h1>
+      <p class="subtitle">A popup will open to authenticate</p>
+      <button class="btn" @click="openPopup" :disabled="popupBusy">
+        <span v-if="popupBusy" class="spinner"></span>
+        <span v-else>🔑 Sign in with Passkey</span>
+      </button>
+      <p class="demo-hint" style="margin-top:12px;">
+        Make sure popups are allowed for this site.<br>
+        After signing in, the popup will close automatically.
+      </p>
+
+    </div>
+
+    <!-- Step 2: Loading / Exchanging -->
+    <div v-if="step === 'loading'">
+      <div class="spinner big-spinner"></div>
+      <h1>Completing authentication...</h1>
+      <p class="subtitle">Exchanging authorization code for access token</p>
+    </div>
+
+    <!-- Step 3: Done! -->
+    <div v-if="step === 'done'">
+      <div class="avatar">✅</div>
+      <h1>Authenticated!</h1>
+      <p class="subtitle">Successfully retrieved your email from SSO Lite</p>
+
+      <div class="result-box">
+        <div class="email-display">{{ userInfo.email || userInfo.sub }}</div>
+        <div class="result-row">
+          <span class="label">User ID</span>
+          <span class="value">{{ userInfo.sub }}</span>
+        </div>
+        <div v-if="userInfo.email" class="result-row">
+          <span class="label">Email</span>
+          <span class="value">{{ userInfo.email }}</span>
+        </div>
+        <div v-if="userInfo.email_verified" class="result-row">
+          <span class="label">Verified</span>
+          <span class="value" style="color:#2ed573;">✓ Yes</span>
+        </div>
+        <div v-if="userInfo.name" class="result-row">
+          <span class="label">Name</span>
+          <span class="value">{{ userInfo.name }}</span>
+        </div>
+      </div>
+
+      <button class="btn btn-secondary" @click="reset">Try Again</button>
+
+      <p class="demo-hint">
+        This demo used the <strong>OAuth2 Authorization Code + PKCE</strong> flow.
+        The popup redirected to the SSO Lite server, which sent the auth code
+        back via <code>postMessage</code>. The code was then exchanged for a
+        token, and <code>/oauth/userinfo</code> returned your email.
+      </p>
+    </div>
+
+    <!-- Error -->
+    <div v-if="step === 'error'" style="text-align:center;">
+      <div class="avatar" style="background:rgba(255,71,87,0.15);">!</div>
+      <h1>Authentication failed</h1>
+      <div class="error-msg" style="margin-top:16px;">{{ errorMsg }}</div>
+      <button class="btn" style="margin-top:8px;" @click="step = 'signin'">Try Again</button>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script>
+    // ── Crypto helpers (no dependencies) ─────────────────────────
+
+    function base64urlEncode(bytes) {
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    async function sha256(message) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(message);
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return new Uint8Array(hash);
+    }
+
+    function generateCodeVerifier() {
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+      let result = '';
+      const array = new Uint8Array(64);
+      crypto.getRandomValues(array);
+      for (let i = 0; i < 64; i++) {
+        result += chars[array[i] % chars.length];
+      }
+      return result;
+    }
+
+    async function generateCodeChallenge(verifier) {
+      const hash = await sha256(verifier);
+      return base64urlEncode(hash);
+    }
+
+    // ── Vue App ─────────────────────────────────────────────────
+
+    const { createApp } = Vue;
+
+    // Use the SSO Lite server
+    const serverUrl = 'https://humble-goggles-jj457qwvvp9whj5qw-3000.app.github.dev';
+
+    createApp({
+      data() {
+        return {
+          step: 'signin',
+          serverUrl: serverUrl,
+          popupBusy: false,
+          popup: null,
+          codeVerifier: '',
+          errorMsg: '',
+          userInfo: {},
+          messageHandler: null,
+        };
+      },
+
+      methods: {
+        async openPopup() {
+          this.popupBusy = true;
+          this.errorMsg = '';
+
+          try {
+            // 1. Generate PKCE challenge
+            const verifier = generateCodeVerifier();
+            const challenge = await generateCodeChallenge(verifier);
+            this.codeVerifier = verifier;
+
+            // 2. Generate random state
+            const state = Math.random().toString(36).substring(2, 15);
+
+            // 3. Build authorize URL
+            const redirectUri = this.serverUrl + '/oauth/popup/callback';
+            const authUrl = this.serverUrl +
+              '/oauth/authorize' +
+              '?response_type=code' +
+              '&client_id=demo-app' +
+              '&redirect_uri=' + encodeURIComponent(redirectUri) +
+              '&scope=openid+email' +
+              '&state=' + state +
+              '&code_challenge=' + challenge +
+              '&code_challenge_method=S256';
+
+            // 4. Listen for postMessage from popup
+            this.messageHandler = (event) => {
+              // Accept from any origin for demo purposes
+              if (event.data && event.data.type === 'oauth-code') {
+                this.popupBusy = false;
+                if (event.data.error) {
+                  this.errorMsg = 'Authorization denied or failed.';
+                  this.step = 'error';
+                  return;
+                }
+                if (event.data.state !== state) {
+                  this.errorMsg = 'State mismatch - possible CSRF attack.';
+                  this.step = 'error';
+                  return;
+                }
+                this.exchangeCode(event.data.code);
+              }
+            };
+            window.addEventListener('message', this.messageHandler);
+
+            // 5. Open popup
+            const popupWidth = 480;
+            const popupHeight = 680;
+            const left = (window.screen.width - popupWidth) / 2;
+            const top = (window.screen.height - popupHeight) / 2;
+            const popup = window.open(
+              authUrl,
+              'sso-lite-auth',
+              `width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`
+            );
+
+            if (!popup || popup.closed) {
+              this.errorMsg = 'Popup was blocked. Please allow popups for this site.';
+              this.step = 'error';
+              this.popupBusy = false;
+              return;
+            }
+
+            this.popup = popup;
+
+            // Poll to detect if popup was closed without completing
+            const pollTimer = setInterval(() => {
+              if (popup.closed) {
+                clearInterval(pollTimer);
+                if (this.step === 'signin') {
+                  this.errorMsg = 'Sign-in was cancelled.';
+                  this.step = 'error';
+                  this.popupBusy = false;
+                }
+              }
+            }, 500);
+
+          } catch (err) {
+            this.errorMsg = err.message || 'Failed to start authentication.';
+            this.step = 'error';
+            this.popupBusy = false;
+          }
+        },
+
+        async exchangeCode(code) {
+          this.step = 'loading';
+
+          // Clean up the message listener
+          if (this.messageHandler) {
+            window.removeEventListener('message', this.messageHandler);
+            this.messageHandler = null;
+          }
+
+          if (this.popup) {
+            this.popup.close();
+            this.popup = null;
+          }
+
+          try {
+            // Exchange code for token using PKCE (no client_secret needed)
+            const tokenRes = await fetch(this.serverUrl + '/oauth/token', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                grant_type: 'authorization_code',
+                code: code,
+                redirect_uri: this.serverUrl + '/oauth/popup/callback',
+                client_id: 'demo-app',
+                code_verifier: this.codeVerifier,
+              }),
+            });
+
+            const tokenData = await tokenRes.json();
+
+            if (!tokenRes.ok) {
+              this.errorMsg = tokenData.error_description || tokenData.error || 'Token exchange failed';
+              this.step = 'error';
+              return;
+            }
+
+            // Fetch user info
+            const userRes = await fetch(this.serverUrl + '/oauth/userinfo', {
+              headers: {
+                'Authorization': 'Bearer ' + tokenData.access_token,
+              },
+            });
+
+            if (!userRes.ok) {
+              this.errorMsg = 'Failed to fetch user info';
+              this.step = 'error';
+              return;
+            }
+
+            this.userInfo = await userRes.json();
+            this.step = 'done';
+
+          } catch (err) {
+            this.errorMsg = err.message || 'Network error during token exchange.';
+            this.step = 'error';
+          }
+        },
+
+        reset() {
+          this.step = 'signin';
+          this.popupBusy = false;
+          this.errorMsg = '';
+          this.userInfo = {};
+          this.codeVerifier = '';
+          if (this.popup) {
+            this.popup.close();
+            this.popup = null;
+          }
+          if (this.messageHandler) {
+            window.removeEventListener('message', this.messageHandler);
+            this.messageHandler = null;
+          }
+        },
+      },
+    }).mount('#app');
+  </script>
+</body>
+</html>
