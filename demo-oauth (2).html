@@ -115,6 +115,31 @@
       font-size: 11px;
     }
 
+    .server-badge {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: rgba(10, 12, 25, 0.4);
+      border: 1px solid rgba(160, 180, 255, 0.1);
+      border-radius: 8px;
+      padding: 8px 12px;
+      margin-bottom: 16px;
+    }
+    .server-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #7a88b5;
+    }
+    .server-value {
+      font-size: 12px;
+      color: #7aa2ff;
+      font-family: 'Courier New', monospace;
+      word-break: break-all;
+    }
+
     .error-msg {
       background: rgba(255, 71, 87, 0.1);
       border: 1px solid rgba(255, 71, 87, 0.2);
@@ -146,6 +171,13 @@
       <div class="avatar" style="font-size:28px;">🔐</div>
       <h1>Sign in with SSO Lite</h1>
       <p class="subtitle">A popup will open to authenticate</p>
+
+      <!-- Server URL indicator -->
+      <div class="server-badge">
+        <span class="server-label">SSO Server</span>
+        <span class="server-value">{{ displayServerUrl }}</span>
+      </div>
+
       <button class="btn" @click="openPopup" :disabled="popupBusy">
         <span v-if="popupBusy" class="spinner"></span>
         <span v-else>🔑 Sign in with Passkey</span>
@@ -154,6 +186,10 @@
         Make sure popups are allowed for this site.<br>
         After signing in, the popup will close automatically.
       </p>
+      <p class="demo-hint">
+        ⚙️ To use a different SSO server, add
+        <code>?server=https://your-server.com</code> to the URL.
+      </p>
 
     </div>
 
@@ -161,7 +197,7 @@
     <div v-if="step === 'loading'">
       <div class="spinner big-spinner"></div>
       <h1>Completing authentication...</h1>
-      <p class="subtitle">Exchanging authorization code for access token</p>
+      <p class="subtitle">Waiting for the popup to finish...</p>
     </div>
 
     <!-- Step 3: Done! -->
@@ -193,10 +229,10 @@
       <button class="btn btn-secondary" @click="reset">Try Again</button>
 
       <p class="demo-hint">
-        This demo used the <strong>OAuth2 Authorization Code + PKCE</strong> flow.
-        The popup redirected to the SSO Lite server, which sent the auth code
-        back via <code>postMessage</code>. The code was then exchanged for a
-        token, and <code>/oauth/userinfo</code> returned your email.
+        This demo used the <strong>OAuth2 Authorization Code</strong> flow.
+        The popup redirected to the SSO Lite server, which handled the token
+        exchange and user info fetch on the same origin (no CORS needed).
+        The result was sent back to this page via <code>postMessage</code>.
       </p>
     </div>
 
@@ -211,45 +247,15 @@
 
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <script>
-    // ── Crypto helpers (no dependencies) ─────────────────────────
-
-    function base64urlEncode(bytes) {
-      let binary = '';
-      for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    }
-
-    async function sha256(message) {
-      const encoder = new TextEncoder();
-      const data = encoder.encode(message);
-      const hash = await crypto.subtle.digest('SHA-256', data);
-      return new Uint8Array(hash);
-    }
-
-    function generateCodeVerifier() {
-      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
-      let result = '';
-      const array = new Uint8Array(64);
-      crypto.getRandomValues(array);
-      for (let i = 0; i < 64; i++) {
-        result += chars[array[i] % chars.length];
-      }
-      return result;
-    }
-
-    async function generateCodeChallenge(verifier) {
-      const hash = await sha256(verifier);
-      return base64urlEncode(hash);
-    }
-
     // ── Vue App ─────────────────────────────────────────────────
 
     const { createApp } = Vue;
 
-    // Use the SSO Lite server
-    const serverUrl = 'https://humble-goggles-jj457qwvvp9whj5qw-3000.app.github.dev';
+    // Use the SSO Lite server — configurable via ?server= query param
+    // Default: the known SSO server URL (override with ?server= for custom setups)
+    const DEFAULT_SERVER = 'https://humble-goggles-jj457qwvvp9whj5qw-3000.app.github.dev';
+    const params = new URLSearchParams(window.location.search);
+    const serverUrl = params.get('server') || DEFAULT_SERVER;
 
     createApp({
       data() {
@@ -258,11 +264,16 @@
           serverUrl: serverUrl,
           popupBusy: false,
           popup: null,
-          codeVerifier: '',
           errorMsg: '',
           userInfo: {},
           messageHandler: null,
         };
+      },
+
+      computed: {
+        displayServerUrl() {
+          return this.serverUrl;
+        },
       },
 
       methods: {
@@ -271,15 +282,11 @@
           this.errorMsg = '';
 
           try {
-            // 1. Generate PKCE challenge
-            const verifier = generateCodeVerifier();
-            const challenge = await generateCodeChallenge(verifier);
-            this.codeVerifier = verifier;
-
-            // 2. Generate random state
+            // 1. Generate random state for CSRF protection
             const state = Math.random().toString(36).substring(2, 15);
 
-            // 3. Build authorize URL
+            // 2. Build authorize URL (no PKCE — token exchange happens inside the popup
+            //    on the same origin, avoiding CORS preflight issues with Codespaces proxy)
             const redirectUri = this.serverUrl + '/oauth/popup/callback';
             const authUrl = this.serverUrl +
               '/oauth/authorize' +
@@ -287,31 +294,31 @@
               '&client_id=demo-app' +
               '&redirect_uri=' + encodeURIComponent(redirectUri) +
               '&scope=openid+email' +
-              '&state=' + state +
-              '&code_challenge=' + challenge +
-              '&code_challenge_method=S256';
+              '&state=' + state;
 
-            // 4. Listen for postMessage from popup
+            // 3. Listen for postMessage from popup
             this.messageHandler = (event) => {
               // Accept from any origin for demo purposes
-              if (event.data && event.data.type === 'oauth-code') {
+              if (event.data && event.data.type === 'oauth-result') {
                 this.popupBusy = false;
+                this.popup = null;
                 if (event.data.error) {
-                  this.errorMsg = 'Authorization denied or failed.';
+                  this.errorMsg = event.data.error;
                   this.step = 'error';
                   return;
                 }
-                if (event.data.state !== state) {
+                if (event.data.state && event.data.state !== state) {
                   this.errorMsg = 'State mismatch - possible CSRF attack.';
                   this.step = 'error';
                   return;
                 }
-                this.exchangeCode(event.data.code);
+                this.userInfo = event.data.userInfo;
+                this.step = 'done';
               }
             };
             window.addEventListener('message', this.messageHandler);
 
-            // 5. Open popup
+            // 4. Open popup
             const popupWidth = 480;
             const popupHeight = 680;
             const left = (window.screen.width - popupWidth) / 2;
@@ -350,70 +357,11 @@
           }
         },
 
-        async exchangeCode(code) {
-          this.step = 'loading';
-
-          // Clean up the message listener
-          if (this.messageHandler) {
-            window.removeEventListener('message', this.messageHandler);
-            this.messageHandler = null;
-          }
-
-          if (this.popup) {
-            this.popup.close();
-            this.popup = null;
-          }
-
-          try {
-            // Exchange code for token using PKCE (no client_secret needed)
-            const tokenRes = await fetch(this.serverUrl + '/oauth/token', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                grant_type: 'authorization_code',
-                code: code,
-                redirect_uri: this.serverUrl + '/oauth/popup/callback',
-                client_id: 'demo-app',
-                code_verifier: this.codeVerifier,
-              }),
-            });
-
-            const tokenData = await tokenRes.json();
-
-            if (!tokenRes.ok) {
-              this.errorMsg = tokenData.error_description || tokenData.error || 'Token exchange failed';
-              this.step = 'error';
-              return;
-            }
-
-            // Fetch user info
-            const userRes = await fetch(this.serverUrl + '/oauth/userinfo', {
-              headers: {
-                'Authorization': 'Bearer ' + tokenData.access_token,
-              },
-            });
-
-            if (!userRes.ok) {
-              this.errorMsg = 'Failed to fetch user info';
-              this.step = 'error';
-              return;
-            }
-
-            this.userInfo = await userRes.json();
-            this.step = 'done';
-
-          } catch (err) {
-            this.errorMsg = err.message || 'Network error during token exchange.';
-            this.step = 'error';
-          }
-        },
-
         reset() {
           this.step = 'signin';
           this.popupBusy = false;
           this.errorMsg = '';
           this.userInfo = {};
-          this.codeVerifier = '';
           if (this.popup) {
             this.popup.close();
             this.popup = null;
